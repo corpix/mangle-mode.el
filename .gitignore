@@ -1,0 +1,10 @@
+*.elc
+test/*.elc
+test/unit/*.elc
+test/integration/*.elc
+test/workflow/*.elc
+test/support/*.elc
+/result
+/result-*
+.direnv/
+tmp/
