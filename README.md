@@ -41,9 +41,11 @@ Each local working directory has its own Comint session. For a
 project-wide session, invoke the commands with the same
 `default-directory`, for example by setting it to the project root.
 Emacs provides input editing and history. With the pipe used by Comint,
-`mg` omits its terminal prompts. You can still enter commands such as
-`::show all`, `::pop`, and `?ancestor(_, /Adrastus)` directly in
-the session. Use `C-c C-d` to send EOF.
+`mg` omits its terminal prompts. Type at the end of the buffer and
+press `RET` to send a command such as `::show all`, `::pop`, or
+`?ancestor(_, /Adrastus)`. Blank input is ignored. For a definition
+typed directly into the REPL, `mg` waits for a line ending in `.` or
+`!`. Use `C-c C-d` to send EOF.
 
 Buffer and region evaluation load a private UTF-8 snapshot through
 `::load` while keeping the source buffer and disk file intact. The

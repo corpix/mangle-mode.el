@@ -37,6 +37,16 @@
           (should (eq buffer (mangle--session)))
           (should (equal (process-command process)
                          (cons mangle-interpreter-program mangle-interpreter-arguments)))
+          (with-current-buffer buffer
+            (goto-char (point-max))
+            (comint-send-input)
+            (insert "  ")
+            (comint-send-input)
+            (insert "::show all")
+            (comint-send-input))
+          (mangle-test--await-output process "RECEIVED=::show all")
+          (with-current-buffer buffer
+            (should-not (string-match-p "^RECEIVED=[ \t]*$" (buffer-string))))
           (with-temp-buffer
             (insert "sample(/unsaved).\n")
             (mangle-mode)
@@ -85,6 +95,9 @@
             (copy-file (expand-file-name "fixtures/ancestor.mg" mangle-mode-test-root) file)
             (setq buffer (mangle--session))
             (let ((process (get-buffer-process buffer)))
+              (with-current-buffer buffer
+                (goto-char (point-max))
+                (comint-send-input))
               (mangle-load-file file)
               (mangle-query "ancestor(/Polynices, X)")
               (mangle-test--await-output process "ancestor(/Polynices,/Adrastus)")

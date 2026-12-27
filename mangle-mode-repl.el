@@ -27,11 +27,19 @@ Use interactive options such as -load, -root and -stats."
 (defvar-local mangle--session-directory nil
   "Canonical working directory for this interpreter session.")
 
+(defun mangle--repl-send-input (process input)
+  "Send nonblank INPUT to the mg PROCESS."
+  ;; mg treats a blank line as the start of a multiline clause.
+  (unless (string-blank-p input)
+    (comint-simple-send process input)))
+
 (define-derived-mode mangle-repl-mode comint-mode "Mangle REPL"
   "Interact with mg using Emacs line editing and input history."
   :group 'mangle
-  ;; With a pipe, mg's readline displays neither prompts nor input echoes.
-  (setq-local comint-prompt-regexp "^mg >\\|^\\.\\. >"))
+  ;; Readline suppresses its prompts when mg runs on a pipe.
+  (setq-local comint-input-sender #'mangle--repl-send-input
+              header-line-format
+              "Type a command at the end of the buffer and press RET. Try ::help."))
 
 (defun mangle--load-root (directory arguments)
   "Resolve mg's load root from its DIRECTORY and ARGUMENTS."
