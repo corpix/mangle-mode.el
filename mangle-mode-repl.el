@@ -27,40 +27,73 @@ Use interactive options such as -load, -root and -stats."
 (defvar-local mangle--session-directory nil
   "Canonical working directory for this interpreter session.")
 
-(defvar-local mangle--prompt-overlay nil
-  "Overlay displaying the prompt at the start of unsent input.")
+(defconst mangle--prompt "mg > "
+  "Prompt for the Comint session.")
 
-(defun mangle--clear-prompt ()
-  "Remove the prompt from the current buffer."
-  (when mangle--prompt-overlay
-    (delete-overlay mangle--prompt-overlay)
-    (setq mangle--prompt-overlay nil)))
+(defvar-local mangle--prompt-start nil
+  "Marker for the prompt shown before the current unsent input.")
 
-(defun mangle--update-prompt (&optional _output)
-  "Display an Emacs prompt at the current process mark."
-  (when-let* ((process (get-buffer-process (current-buffer)))
-              ((process-live-p process))
-              (position (marker-position (process-mark process))))
-    (unless mangle--prompt-overlay
-      (setq mangle--prompt-overlay (make-overlay position position))
-      (overlay-put mangle--prompt-overlay 'before-string
-                   (concat (propertize "mg >" 'face 'comint-highlight-prompt)
-                           (propertize " " 'cursor t))))
-    (move-overlay mangle--prompt-overlay position position)))
+(defun mangle--forget-prompt ()
+  "Stop tracking the current prompt."
+  (when mangle--prompt-start
+    (set-marker mangle--prompt-start nil)))
+
+(defun mangle--remove-prompt (process)
+  "Remove PROCESS's prompt if it still precedes unsent input."
+  (when-let* ((start (and mangle--prompt-start
+                         (marker-position mangle--prompt-start))))
+    (let ((end (marker-position (process-mark process))))
+      (save-restriction
+        (widen)
+        ;; Once Comint advances the mark past a submitted command, its
+        ;; prompt is part of the transcript and must stay in the buffer.
+        (when (and (<= start end (+ start (length mangle--prompt) 1))
+                   (member (buffer-substring-no-properties start end)
+                           (list mangle--prompt (concat "\n" mangle--prompt))))
+          (let ((inhibit-read-only t))
+            (delete-region start end)))))
+    (mangle--forget-prompt)))
+
+(defun mangle--show-prompt (process)
+  "Insert a prompt at PROCESS's mark, before any unsent input."
+  (let* ((position (marker-position (process-mark process)))
+         (separator (save-excursion
+                      (save-restriction
+                        (widen)
+                        (goto-char position)
+                        (if (bolp) "" "\n")))))
+    (unless mangle--prompt-start
+      (setq mangle--prompt-start (make-marker)))
+    (set-marker mangle--prompt-start position)
+    (comint-output-filter process (concat separator mangle--prompt))))
+
+(defun mangle--repl-output (process output)
+  "Insert OUTPUT from PROCESS before the current input prompt."
+  (when-let* ((buffer (process-buffer process))
+              ((buffer-live-p buffer)))
+    (with-current-buffer buffer
+      (mangle--remove-prompt process)
+      (comint-output-filter process output)
+      (when (process-live-p process)
+        (mangle--show-prompt process)))))
 
 (defun mangle--repl-send-input (process input)
-  "Send nonblank INPUT to the mg PROCESS."
+  "Submit nonblank INPUT to the mg PROCESS."
+  (mangle--remove-prompt process)
   ;; mg treats a blank line as the start of a multiline clause.
   (unless (string-blank-p input)
-    (comint-simple-send process input)))
+    (comint-simple-send process input))
+  (unless (and mangle--prompt-start (marker-position mangle--prompt-start))
+    (when (process-live-p process)
+      (mangle--show-prompt process))))
 
 (define-derived-mode mangle-repl-mode comint-mode "Mangle REPL"
   "Interact with mg using Emacs line editing and input history."
   :group 'mangle
   ;; Readline suppresses its prompts when mg runs on a pipe.
-  (setq-local comint-input-sender #'mangle--repl-send-input)
-  (add-hook 'comint-output-filter-functions #'mangle--update-prompt nil t)
-  (add-hook 'change-major-mode-hook #'mangle--clear-prompt nil t))
+  (setq-local comint-input-sender #'mangle--repl-send-input
+              comint-prompt-regexp (concat "^" (regexp-quote mangle--prompt)))
+  (add-hook 'change-major-mode-hook #'mangle--forget-prompt nil t))
 
 (defun mangle--load-root (directory arguments)
   "Resolve mg's load root from its DIRECTORY and ARGUMENTS."
@@ -84,13 +117,15 @@ Use interactive options such as -load, -root and -stats."
   "Run the Comint sentinel for PROCESS and clean its snapshots on exit.
 EVENT is the process status description."
   (unwind-protect
-      (when-let* ((sentinel (process-get process 'mangle-comint-sentinel)))
-        (funcall sentinel process event))
+      (progn
+        (unless (process-live-p process)
+          (when-let* ((buffer (process-buffer process))
+                      ((buffer-live-p buffer))
+                      ((not (comint-check-proc buffer))))
+            (with-current-buffer buffer (mangle--remove-prompt process))))
+        (when-let* ((sentinel (process-get process 'mangle-comint-sentinel)))
+          (funcall sentinel process event)))
     (unless (process-live-p process)
-      (when-let* ((buffer (process-buffer process))
-                  ((buffer-live-p buffer))
-                  ((not (comint-check-proc buffer))))
-        (with-current-buffer buffer (mangle--clear-prompt)))
       (when-let* ((directory (process-get process 'mangle-snapshot-directory)))
         (process-put process 'mangle-snapshot-directory nil)
         (delete-directory directory t)))))
@@ -130,7 +165,8 @@ EVENT is the process status description."
                   (process-put process 'mangle-comint-sentinel
                                (process-sentinel process))
                   (set-process-sentinel process #'mangle--session-sentinel)
-                  (mangle--update-prompt))))
+                  (set-process-filter process #'mangle--repl-output)
+                  (mangle--show-prompt process))))
           (error
            (when (and (buffer-live-p buffer)
                       (not (buffer-local-value 'mangle--session-directory buffer)))
@@ -160,12 +196,10 @@ EVENT is the process status description."
   (unless (process-live-p process)
     (user-error "The Mangle interpreter has exited"))
   (with-current-buffer (process-buffer process)
-    ;; Insert before any input already being edited at the process mark.
-    (let ((inhibit-read-only t))
-      (save-excursion
-        (goto-char (process-mark process))
-        (insert-before-markers command)))
-    (mangle--update-prompt))
+    ;; Keep this command and its prompt above any input being edited.
+    (mangle--forget-prompt)
+    (comint-output-filter process (copy-sequence command))
+    (mangle--show-prompt process))
   (comint-send-string process command)
   (display-buffer (process-buffer process)))
 

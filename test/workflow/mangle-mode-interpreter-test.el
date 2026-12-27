@@ -14,11 +14,12 @@
   (with-current-buffer (process-buffer process)
     (should (string-search text (buffer-string)))))
 
-(defun mangle-test--visible-prompts ()
-  "Return the overlays displaying the REPL prompt."
-  (seq-filter (lambda (overlay)
-                (equal (overlay-get overlay 'before-string) "mg > "))
-              (overlays-in (point-min) (point-max))))
+(defun mangle-test--check-input-position (process)
+  "Check that point is just after PROCESS's prompt."
+  (should (= (point) (marker-position (process-mark process))))
+  (let ((inhibit-field-text-motion t))
+    (should (equal (buffer-substring-no-properties (line-beginning-position) (point))
+                   "mg > "))))
 
 (ert-deftest mangle-repl-starts-reuses-and-cleans-sessions ()
   (let* ((directory (make-temp-file "mangle-session-" t))
@@ -44,8 +45,7 @@
           (should (equal (process-command process)
                          (cons mangle-interpreter-program mangle-interpreter-arguments)))
           (with-current-buffer buffer
-            (should (= (length (mangle-test--visible-prompts)) 1))
-            (goto-char (point-max))
+            (mangle-test--check-input-position process)
             (comint-send-input)
             (insert "  ")
             (comint-send-input)
@@ -53,7 +53,9 @@
             (comint-send-input))
           (mangle-test--await-output process "RECEIVED=::show all")
           (with-current-buffer buffer
-            (should-not (string-match-p "^RECEIVED=[ \t]*$" (buffer-string))))
+            (should-not (string-match-p "^RECEIVED=[ \t]*$" (buffer-string)))
+            (should (string-match-p "^mg > ::show all$" (buffer-string)))
+            (should (equal (ring-ref comint-input-ring 0) "::show all")))
           (with-temp-buffer
             (insert "sample(/unsaved).\n")
             (mangle-mode)
@@ -68,13 +70,24 @@
               (should (equal (buffer-string) "sample(/unsaved).\n")))
             (mangle-test--await-output
              process (concat "RECEIVED=::load " (file-relative-name file directory))))
+          (with-current-buffer buffer
+            (goto-char (point-max))
+            (mangle-test--check-input-position process)
+            (insert "?unsent")
+            (let ((inhibit-field-text-motion t))
+              (should (equal (buffer-substring-no-properties (line-beginning-position)
+                                                             (point))
+                             "mg > ?unsent"))))
           (mangle-query "?sample(X)")
           (mangle-test--await-output process "RECEIVED=?sample(X)")
           (mangle-test--await-output process (concat "WORKDIR=" directory))
           (with-current-buffer buffer
-            (let ((prompts (mangle-test--visible-prompts)))
-              (should (= (length prompts) 1))
-              (should (= (overlay-start (car prompts)) (process-mark process)))))
+            (should (string-match-p "^mg > [?]sample(X)$" (buffer-string)))
+            (funcall (process-filter process) process "partial ")
+            (funcall (process-filter process) process "output\n")
+            (should (string-suffix-p "partial output\nmg > ?unsent" (buffer-string)))
+            (should (= (point) (point-max)))
+            (delete-region (process-mark process) (point-max)))
           (process-send-eof process)
           (let ((deadline (+ (float-time) 5)))
             (while (and (file-exists-p snapshot) (< (float-time) deadline))
@@ -82,7 +95,8 @@
           (should-not (process-live-p process))
           (should-not (file-exists-p snapshot))
           (with-current-buffer buffer
-            (should-not (mangle-test--visible-prompts)))
+            (should (string-match-p "^mg > ::show all$" (buffer-string)))
+            (should-not (string-match-p "partial output\nmg > " (buffer-string))))
           (should (eq buffer (mangle--session)))
           (should (process-live-p (get-buffer-process buffer))))
       (when (buffer-live-p buffer)
@@ -110,9 +124,7 @@
             (let ((process (get-buffer-process buffer)))
               (mangle-test--await-output process "<Ctrl-D>           quit")
               (with-current-buffer buffer
-                (goto-char (point-max))
-                (should (= (overlay-start (car (mangle-test--visible-prompts)))
-                           (point)))
+                (mangle-test--check-input-position process)
                 (comint-send-input))
               (mangle-load-file file)
               (mangle-query "ancestor(/Polynices, X)")
