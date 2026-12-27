@@ -40,10 +40,9 @@ session after changing interpreter settings.
 Each local working directory has its own Comint session. For a
 project-wide session, invoke the commands with the same
 `default-directory`, for example by setting it to the project root.
-Emacs provides input editing and history. With the pipe used by Comint,
-`mg` omits its terminal prompts. Type at the end of the buffer and
-press `RET` to send a command such as `::show all`, `::pop`, or
-`?ancestor(_, /Adrastus)`. Blank input is ignored. For a definition
+Emacs provides input editing, history, and the `mg >` prompt. Type
+after the prompt and press `RET` to send a command such as `::show all`,
+`::pop`, or `?ancestor(_, /Adrastus)`. Blank input is ignored. For a definition
 typed directly into the REPL, `mg` waits for a line ending in `.` or
 `!`. Use `C-c C-d` to send EOF.
 

@@ -27,6 +27,27 @@ Use interactive options such as -load, -root and -stats."
 (defvar-local mangle--session-directory nil
   "Canonical working directory for this interpreter session.")
 
+(defvar-local mangle--prompt-overlay nil
+  "Overlay displaying the prompt at the start of unsent input.")
+
+(defun mangle--clear-prompt ()
+  "Remove the prompt from the current buffer."
+  (when mangle--prompt-overlay
+    (delete-overlay mangle--prompt-overlay)
+    (setq mangle--prompt-overlay nil)))
+
+(defun mangle--update-prompt (&optional _output)
+  "Display an Emacs prompt at the current process mark."
+  (when-let* ((process (get-buffer-process (current-buffer)))
+              ((process-live-p process))
+              (position (marker-position (process-mark process))))
+    (unless mangle--prompt-overlay
+      (setq mangle--prompt-overlay (make-overlay position position))
+      (overlay-put mangle--prompt-overlay 'before-string
+                   (concat (propertize "mg >" 'face 'comint-highlight-prompt)
+                           (propertize " " 'cursor t))))
+    (move-overlay mangle--prompt-overlay position position)))
+
 (defun mangle--repl-send-input (process input)
   "Send nonblank INPUT to the mg PROCESS."
   ;; mg treats a blank line as the start of a multiline clause.
@@ -37,9 +58,9 @@ Use interactive options such as -load, -root and -stats."
   "Interact with mg using Emacs line editing and input history."
   :group 'mangle
   ;; Readline suppresses its prompts when mg runs on a pipe.
-  (setq-local comint-input-sender #'mangle--repl-send-input
-              header-line-format
-              "Type a command at the end of the buffer and press RET. Try ::help."))
+  (setq-local comint-input-sender #'mangle--repl-send-input)
+  (add-hook 'comint-output-filter-functions #'mangle--update-prompt nil t)
+  (add-hook 'change-major-mode-hook #'mangle--clear-prompt nil t))
 
 (defun mangle--load-root (directory arguments)
   "Resolve mg's load root from its DIRECTORY and ARGUMENTS."
@@ -66,6 +87,10 @@ EVENT is the process status description."
       (when-let* ((sentinel (process-get process 'mangle-comint-sentinel)))
         (funcall sentinel process event))
     (unless (process-live-p process)
+      (when-let* ((buffer (process-buffer process))
+                  ((buffer-live-p buffer))
+                  ((not (comint-check-proc buffer))))
+        (with-current-buffer buffer (mangle--clear-prompt)))
       (when-let* ((directory (process-get process 'mangle-snapshot-directory)))
         (process-put process 'mangle-snapshot-directory nil)
         (delete-directory directory t)))))
@@ -104,7 +129,8 @@ EVENT is the process status description."
                   (process-put process 'mangle-load-root root)
                   (process-put process 'mangle-comint-sentinel
                                (process-sentinel process))
-                  (set-process-sentinel process #'mangle--session-sentinel))))
+                  (set-process-sentinel process #'mangle--session-sentinel)
+                  (mangle--update-prompt))))
           (error
            (when (and (buffer-live-p buffer)
                       (not (buffer-local-value 'mangle--session-directory buffer)))
@@ -138,7 +164,8 @@ EVENT is the process status description."
     (let ((inhibit-read-only t))
       (save-excursion
         (goto-char (process-mark process))
-        (insert-before-markers command))))
+        (insert-before-markers command)))
+    (mangle--update-prompt))
   (comint-send-string process command)
   (display-buffer (process-buffer process)))
 
