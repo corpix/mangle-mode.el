@@ -46,6 +46,11 @@
                          (cons mangle-interpreter-program mangle-interpreter-arguments)))
           (with-current-buffer buffer
             (mangle-test--check-input-position process)
+            (should-error (call-interactively #'backward-delete-char-untabify)
+                          :type 'text-read-only)
+            (insert "?")
+            (call-interactively #'backward-delete-char-untabify)
+            (mangle-test--check-input-position process)
             (comint-send-input)
             (insert "  ")
             (comint-send-input)

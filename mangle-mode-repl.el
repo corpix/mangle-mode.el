@@ -92,6 +92,7 @@ Use interactive options such as -load, -root and -stats."
   :group 'mangle
   ;; Readline suppresses its prompts when mg runs on a pipe.
   (setq-local comint-input-sender #'mangle--repl-send-input
+              comint-prompt-read-only t
               comint-prompt-regexp (concat "^" (regexp-quote mangle--prompt)))
   (add-hook 'change-major-mode-hook #'mangle--forget-prompt nil t))
 
@@ -124,7 +125,8 @@ EVENT is the process status description."
                       ((not (comint-check-proc buffer))))
             (with-current-buffer buffer (mangle--remove-prompt process))))
         (when-let* ((sentinel (process-get process 'mangle-comint-sentinel)))
-          (funcall sentinel process event)))
+          (let ((inhibit-read-only t))
+            (funcall sentinel process event))))
     (unless (process-live-p process)
       (when-let* ((directory (process-get process 'mangle-snapshot-directory)))
         (process-put process 'mangle-snapshot-directory nil)
